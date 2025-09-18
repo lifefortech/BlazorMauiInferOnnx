@@ -1,0 +1,133 @@
+﻿@page "/fitting"
+@inject PlottingStateService PlotState
+@inject NavigationManager NavManager
+
+<PageTitle>参数拟合</PageTitle>
+
+<h1>数据拟合控制中心</h1>
+<hr />
+
+<h4><strong>1. 原始数据源</strong></h4>
+<p>
+    这是用于拟合的虚拟数据。未来，这里的数据将来自目标检测的结果。
+</p>
+<table class="table table-striped table-bordered" style="max-width: 500px;">
+    <thead>
+        <tr>
+            <th>R</th>
+            <th>G</th>
+            <th>B</th>
+            <th>浓度 (Y)</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var data in rawData)
+        {
+            <tr>
+                <td>@data.R</td>
+                <td>@data.G</td>
+                <td>@data.B</td>
+                <td>@data.Concentration.ToString("F2")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+<div class="my-3">
+    <button class="btn btn-primary" @onclick="PerformFit">
+        使用 (G+R)/B 模型计算拟合参数
+    </button>
+</div>
+
+@if (fitResult != null)
+{
+    <hr />
+    <h4><strong>2. 拟合参数结果</strong></h4>
+    <div class="alert alert-success" style="max-width: 500px;">
+        <p><strong>拟合方程:</strong> @fitResult.Equation</p>
+        <p class="mb-0"><strong>R² (决定系数):</strong> @fitResult.RSquared.ToString("F4")</p>
+    </div>
+
+    <button class="btn btn-success mt-2" @onclick="GoToPlotPage">
+        查看拟合图表
+    </button>
+}
+
+
+@code {
+    // 之后，您将用目标检测的动态数据替换这个列表
+    private readonly List<SamplePoint> rawData = GenerateRealisticData(9);
+
+    private FitResult? fitResult;
+
+    private void PerformFit()
+    {
+        // --- 1. 特征工程: X = (G+R)/B ---
+        var dataPoints = rawData
+            .Select(d => new DataPoint(((float)d.G + d.R) / d.B, d.Concentration))
+            .ToList();
+
+        // --- 2. 执行线性回归计算 ---
+        var (slope, intercept, rSquared) = SimpleLinearRegression(dataPoints);
+
+        // --- 3. 保存本次计算的结果 ---
+        string equation = $"Y = {slope:F4} * X + {intercept:F4}";
+        fitResult = new FitResult(equation, rSquared);
+
+        // --- 4. 将结果和数据点存入共享服务，供绘图页使用 ---
+        PlotState.ScatterPoints = dataPoints;
+        PlotState.Slope = slope;
+        PlotState.Intercept = intercept;
+        PlotState.RSquared = rSquared;
+        PlotState.MethodName = "Model: X = (G+R)/B";
+        PlotState.Equation = equation;
+    }
+
+    private void GoToPlotPage()
+    {
+        // 导航到绘图页
+        NavManager.NavigateTo("/plot");
+    }
+
+    // --- 辅助方法和类型 ---
+    private (float slope, float intercept, double rSquared) SimpleLinearRegression(List<DataPoint> points)
+    {
+        int n = points.Count;
+        if (n < 2) return (0, 0, 0);
+
+        float sumX = points.Sum(p => p.X);
+        float sumY = points.Sum(p => p.Y);
+        float sumXY = points.Sum(p => p.X * p.Y);
+        float sumX2 = points.Sum(p => p.X * p.X);
+
+        float slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+        float intercept = (sumY - slope * sumX) / n;
+
+        float meanY = sumY / n;
+        double ssr = points.Sum(p => Math.Pow(p.Y - (slope * p.X + intercept), 2));
+        double sst = points.Sum(p => Math.Pow(p.Y - meanY, 2));
+
+        double rSquared = 1 - (ssr / sst);
+        return (slope, intercept, rSquared);
+    }
+    
+    public record SamplePoint(int R, int G, int B, float Concentration);
+    public record FitResult(string Equation, double RSquared);
+
+    // 和之前一样的虚拟数据生成器
+    private static List<SamplePoint> GenerateRealisticData(int count)
+    {
+        var data = new List<SamplePoint>();
+        var random = new Random();
+        for (int i = 0; i < count; i++)
+        {
+            int r = random.Next(50, 250);
+            int g = random.Next(50, 250);
+            int b = random.Next(50, 250);
+            float perfectY = 0.074f * ((float)g + r) / b + 1.0673f;
+            float noise = ((float)random.NextDouble() - 0.5f) * 0.2f;
+            data.Add(new SamplePoint(r, g, b, Math.Max(0, perfectY + noise)));
+        }
+        return data;
+    }
+}

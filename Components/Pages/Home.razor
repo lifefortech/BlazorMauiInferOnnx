@@ -1,0 +1,325 @@
+﻿@page "/"
+@using System.IO
+@using Microsoft.AspNetCore.Components.Forms
+@inject IInferenceService InferenceService
+@inject IJSRuntime JSRuntime
+@inject NavigationManager NavManager
+
+@* =============================================================== *@
+@* 1. 自定义 CSS 样式 - 全部内联，无需外部文件               *@
+@* =============================================================== *@
+<style>
+    /* 定义颜色变量，方便统一修改 */
+    :root {
+        --primary-color: #007bff;
+        --success-color: #28a745;
+        --danger-color: #dc3545;
+        --light-gray: #f8f9fa;
+        --border-color: #dee2e6;
+        --font-color: #333;
+    }
+
+    .card-container {
+        max-width: 500px;
+        margin: 2rem auto;
+        border-radius: 12px;
+        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background: #fff;
+        color: var(--font-color);
+        overflow: hidden; /* 确保子元素的圆角生效 */
+    }
+
+    .card-header {
+        background-color: var(--primary-color);
+        color: white;
+        padding: 1.25rem;
+        text-align: center;
+        font-size: 1.25rem;
+        font-weight: 500;
+    }
+
+    .card-body {
+        padding: 1.5rem;
+    }
+
+    /* 隐藏原始的、丑陋的 InputFile 组件 */
+    .hidden-file-input {
+        display: none;
+    }
+
+    /* 将label 标签美化成一个漂亮的按钮 */
+    .file-input-label {
+        display: block;
+        width: 100%;
+        padding: 0.75rem;
+        background-color: var(--primary-color);
+        color: white;
+        text-align: center;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background-color 0.2s ease, box-shadow 0.2s ease;
+        margin-bottom: 1.5rem;
+        font-weight: 500;
+    }
+
+    .file-input-label:hover {
+        background-color: #0056b3;
+        box-shadow: 0 4px 12px rgba(0, 123, 255, 0.3);
+    }
+    
+    .image-preview-container {
+        position: relative;
+        min-height: 200px;
+        background-color: var(--light-gray);
+        border: 2px dashed var(--border-color);
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+    }
+
+    .image-preview-container img {
+        max-width: 100%;
+        max-height: 350px;
+        border-radius: 4px;
+    }
+
+    .loading-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(255, 255, 255, 0.85);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        z-index: 10;
+    }
+
+    .spinner {
+        border: 4px solid rgba(0, 0, 0, 0.1);
+        border-top: 4px solid var(--primary-color);
+        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        animation: spin 1s linear infinite;
+    }
+
+    @@keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+
+    .alert {
+        padding: 0.8rem 1rem;
+        margin-top: 1.5rem;
+        border-radius: 8px;
+        text-align: center;
+    }
+
+    .alert-success {
+        background-color: #d4edda;
+        color: #155724;
+    }
+
+    .alert-danger {
+        background-color: #f8d7da;
+        color: #721c24;
+    }
+
+    .card-footer {
+        display: flex;
+        gap: 1rem;
+        padding: 1.5rem;
+        background-color: var(--light-gray);
+        border-top: 1px solid var(--border-color);
+    }
+
+    .action-button {
+        flex-grow: 1; /* 让两个按钮平分宽度 */
+        padding: 0.75rem;
+        border: none;
+        border-radius: 8px;
+        font-weight: 500;
+        font-size: 1rem;
+        cursor: pointer;
+        transition: background-color 0.2s ease, transform 0.1s ease;
+    }
+
+    .action-button:hover:not(:disabled) {
+        transform: translateY(-2px);
+    }
+
+    .action-button:disabled {
+        background-color: #ccc;
+        cursor: not-allowed;
+        opacity: 0.7;
+    }
+
+    .btn-success {
+        background-color: var(--success-color);
+        color: white;
+    }
+
+    .btn-info {
+        background-color: #17a2b8;
+        color: white;
+    }
+</style>
+
+@* =============================================================== *@
+@* 2. Blazor & HTML 布局 - 使用内置组件和标准 HTML           *@
+@* =============================================================== *@
+<div class="card-container">
+    <div class="card-header">
+        🎯 图像目标检测
+    </div>
+
+    <div class="card-body">
+        @* 关键技巧: 我们将实际的 InputFile 隐藏，并用一个漂亮的 <label> 作为按钮来触发它 *@
+        <InputFile id="fileInput" OnChange="HandleFileSelectionAsync" class="hidden-file-input" accept=".png,.jpg,.jpeg" />
+        <label for="fileInput" class="file-input-label">
+            选择图片
+        </label>
+
+        <div class="image-preview-container">
+            @if (isLoading)
+            {
+                <div class="loading-overlay">
+                    <div class="spinner"></div>
+                    <p class="mt-2 mb-0">正在推理中...</p>
+                </div>
+            }
+            
+            @if (imageDataUrl != null)
+            {
+                <img src="@imageDataUrl" />
+            }
+            else
+            {
+                <span class="text-muted">请选择一张图片进行预览</span>
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(userMessage))
+        {
+            <div class="alert @(isError ? "alert-danger" : "alert-success")">
+                @userMessage
+            </div>
+        }
+    </div>
+
+    <div class="card-footer">
+        <button class="action-button btn-success" @onclick="PerformInference" disabled="@(!isImageLoaded || isLoading)">
+            开始推理
+        </button>
+        <button class="action-button btn-info" @onclick="GoToFit" disabled="@(!isResultGenerated || isLoading)">
+            Confirm
+        </button>
+    </div>
+</div>
+
+
+@* =============================================================== *@
+@* 3. C# 逻辑 - 完全匹配内置的 InputFile 组件                  *@
+@* =============================================================== *@
+@code {
+    private byte[]? originalImageBytes;
+    private byte[]? processedImageBytes;
+    private string? imageDataUrl;
+    private bool isLoading, isImageLoaded, isResultGenerated;
+    
+    // 用于消息提示的状态
+    private string? userMessage;
+    private bool isError;
+
+    private const long MaxFileSize = 5 * 1024 * 1024; // 5 MB
+
+    // 这个方法签名完全匹配 Blazor 内置 <InputFile> 的 OnChange 事件
+    private async Task HandleFileSelectionAsync(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file == null) return;
+
+        if (file.Size > MaxFileSize)
+        {
+            SetUserMessage("图片大小不能超过 5MB", isErrorMessage: true);
+            return;
+        }
+
+        try
+        {
+            isLoading = true;
+            ResetForNewUpload(); 
+            await InvokeAsync(StateHasChanged);
+
+            using var memoryStream = new MemoryStream();
+            await file.OpenReadStream(MaxFileSize).CopyToAsync(memoryStream);
+            originalImageBytes = memoryStream.ToArray();
+
+            imageDataUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(originalImageBytes)}";
+            isImageLoaded = true;
+        }
+        catch (Exception ex)
+        {
+            SetUserMessage($"加载图片失败: {ex.Message}", isErrorMessage: true);
+            ResetState();
+        }
+        finally
+        {
+            isLoading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task PerformInference()
+    {
+        if (originalImageBytes == null) return;
+        isLoading = true;
+        try
+        {
+            processedImageBytes = await InferenceService.ProcessImage(originalImageBytes);
+            imageDataUrl = $"data:image/png;base64,{Convert.ToBase64String(processedImageBytes)}";
+            isResultGenerated = true;
+            SetUserMessage("推理成功！", isErrorMessage: false);
+        }
+        catch (Exception ex) 
+        {
+            SetUserMessage($"推理失败: {ex.Message}", isErrorMessage: true);
+        }
+        finally { isLoading = false; }
+    }
+
+    private void GoToFit()
+    {
+        NavManager.NavigateTo("/fitting");
+    }
+    
+    private void SetUserMessage(string message, bool isErrorMessage)
+    {
+        userMessage = message;
+        isError = isErrorMessage;
+    }
+
+    private void ResetState()
+    {
+        originalImageBytes = null;
+        processedImageBytes = null;
+        imageDataUrl = null;
+        isImageLoaded = false;
+        isResultGenerated = false;
+        userMessage = null;
+    }
+    
+    private void ResetForNewUpload()
+    {
+        processedImageBytes = null;
+        isResultGenerated = false;
+        userMessage = null;
+    }
+}
