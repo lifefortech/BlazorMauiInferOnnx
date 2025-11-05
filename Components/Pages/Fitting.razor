@@ -1,133 +1,274 @@
-﻿@page "/fitting"
+@page "/fitting"
+@using OnnxInferMaui.Services 
 @inject PlottingStateService PlotState
 @inject NavigationManager NavManager
 
-<PageTitle>参数拟合</PageTitle>
+<PageTitle>预测与对比</PageTitle>
 
-<h1>数据拟合控制中心</h1>
-<hr />
-
-<h4><strong>1. 原始数据源</strong></h4>
-<p>
-    这是用于拟合的虚拟数据。未来，这里的数据将来自目标检测的结果。
-</p>
-<table class="table table-striped table-bordered" style="max-width: 500px;">
-    <thead>
-        <tr>
-            <th>R</th>
-            <th>G</th>
-            <th>B</th>
-            <th>浓度 (Y)</th>
-        </tr>
-    </thead>
-    <tbody>
-        @foreach (var data in rawData)
-        {
-            <tr>
-                <td>@data.R</td>
-                <td>@data.G</td>
-                <td>@data.B</td>
-                <td>@data.Concentration.ToString("F2")</td>
-            </tr>
-        }
-    </tbody>
-</table>
-
-<div class="my-3">
-    <button class="btn btn-primary" @onclick="PerformFit">
-        使用 (G+R)/B 模型计算拟合参数
-    </button>
-</div>
-
-@if (fitResult != null)
-{
-    <hr />
-    <h4><strong>2. 拟合参数结果</strong></h4>
-    <div class="alert alert-success" style="max-width: 500px;">
-        <p><strong>拟合方程:</strong> @fitResult.Equation</p>
-        <p class="mb-0"><strong>R² (决定系数):</strong> @fitResult.RSquared.ToString("F4")</p>
-    </div>
-
-    <button class="btn btn-success mt-2" @onclick="GoToPlotPage">
-        查看拟合图表
-    </button>
-}
-
-
-@code {
-    // 之后，您将用目标检测的动态数据替换这个列表
-    private readonly List<SamplePoint> rawData = GenerateRealisticData(9);
-
-    private FitResult? fitResult;
-
-    private void PerformFit()
-    {
-        // --- 1. 特征工程: X = (G+R)/B ---
-        var dataPoints = rawData
-            .Select(d => new DataPoint(((float)d.G + d.R) / d.B, d.Concentration))
-            .ToList();
-
-        // --- 2. 执行线性回归计算 ---
-        var (slope, intercept, rSquared) = SimpleLinearRegression(dataPoints);
-
-        // --- 3. 保存本次计算的结果 ---
-        string equation = $"Y = {slope:F4} * X + {intercept:F4}";
-        fitResult = new FitResult(equation, rSquared);
-
-        // --- 4. 将结果和数据点存入共享服务，供绘图页使用 ---
-        PlotState.ScatterPoints = dataPoints;
-        PlotState.Slope = slope;
-        PlotState.Intercept = intercept;
-        PlotState.RSquared = rSquared;
-        PlotState.MethodName = "Model: X = (G+R)/B";
-        PlotState.Equation = equation;
+@* =============================================================== *@
+@* 1. 自定义 CSS 样式 (科研主题)                       *@
+@* =============================================================== *@
+<style>
+    /* 页面容器 */
+    .page-container {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background: #fff; 
+        color: #333;
+        min-height: 100vh; 
+    }
+    
+    /* 专业应用标题栏 */
+    .app-header {
+        background-color: #e6f7ff;
+        border-bottom: 1px solid #dee2e6;
+        padding: 1rem 1.5rem;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+        display: flex;
+        align-items: center;
+        gap: 0.75rem; 
     }
 
-    private void GoToPlotPage()
+    .app-header-title {
+        font-size: 1.5rem;
+        font-weight: 600;
+        color: #0056b3; 
+        margin: 0;
+    }
+
+    /* 主内容区 */
+    .main-content {
+        padding: 1.5rem;
+    }
+
+    /* ROI 卡片样式 */
+    .roi-container {
+        display: grid;
+        grid-template-columns: 1fr; /* 强制单列 */
+        gap: 1rem;
+    }
+
+    @@media (min-width: 600px) {
+        .roi-container {
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        }
+    }
+
+    .roi-card {
+        border: 1px solid #dee2e6;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        overflow: hidden;
+        background: #fff;
+        display: flex;
+        flex-direction: column;
+    }
+    .roi-image-wrapper {
+        width: 100%;
+        height: 150px; 
+        background: #f8f9fa;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-bottom: 1px solid #dee2e6;
+    }
+    .roi-image-wrapper img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+    }
+    .roi-data {
+        padding: 1rem;
+    }
+    .roi-data p {
+        margin: 0.5rem 0;
+        font-size: 0.9rem;
+    }
+    .roi-data p strong {
+        color: #333;
+        min-width: 120px;
+        display: inline-block;
+    }
+    
+    /* 区分“真实”和“预测” */
+    .actual-concentration {
+        font-weight: bold;
+        font-size: 1.1rem !important;
+        color: #007bff; /* 蓝色 */
+    }
+    .predicted-concentration {
+        font-weight: bold;
+        font-size: 1.1rem !important;
+        color: #28a745; /* 绿色 */
+    }
+    
+    /* 按钮样式 */
+    .btn {
+        padding: 0.75rem;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font-weight: 500;
+        font-size: 1rem;
+        cursor: pointer;
+        display: inline-block;
+        text-decoration: none;
+        text-align: center;
+    }
+    .btn-lg { font-size: 1.1rem; }
+    .btn-sm { padding: 0.5rem 0.8rem; font-size: 0.9rem; }
+    .btn-success { background-color: #e6f9e6; color: #217346; border-color: #b7e1b7; }
+    .btn-info { background-color: #e7f5f8; color: #1e687c; border-color: #bde0e8; }
+    .btn-primary { background-color: #e6f2ff; color: #0056b3; border-color: #b8d6fb; }
+</style>
+
+@* =============================================================== *@
+@* 2. Blazor & HTML 布局 (显示“真实”与“预测”)          *@
+@* =============================================================== *@
+<div class="page-container">
+    <div class="app-header">
+        <h1 class="app-header-title">
+            🧪 预测与对比 (Prediction vs. Actual)
+        </h1>
+    </div>
+
+    <div class="main-content">
+
+        @if (calculatedSamples.Any())
+        {
+            <div class="roi-container mt-3">
+                @foreach (var sample in calculatedSamples)
+                {
+                    <div class="roi-card">
+                        <div class="roi-image-wrapper">
+                            <img src="@($"data:image/png;base64,{Convert.ToBase64String(sample.Data.RoiImageBytes)}")" alt="ROI Image" />
+                        </div>
+                        <div class="roi-data">
+                            
+                            <p class="actual-concentration">
+                                <strong>Actual (Y):</strong> 
+                                @sample.Data.ActualConcentration.ToString("F4")
+                            </p>
+                            
+                            <p class="predicted-concentration">
+                                <strong>Prediction (Y):</strong> 
+                                @sample.PredictedConcentration.ToString("F4")
+                            </p>
+                            
+                            <p><strong>Feature (X = R/G):</strong> @sample.X_Value.ToString("F4")</p>
+                            <p><strong>R, G, B:</strong> @sample.Data.R, @sample.Data.G, @sample.Data.B</p>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="my-3">
+                <button class="btn btn-success btn-lg" @onclick="PrepareAndGoToPlot">
+                    View Plot
+                </button>
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-warning">
+                没有从主页接收到样本数据。
+                <button class="btn btn-sm btn-primary" @onclick="GoHome">返回主页</button>
+            </div>
+        }
+    </div>
+</div>
+
+@* =============================================================== *@
+@* 3. C# 逻辑 - 对比“真实”与“预测”                         *@
+@* =============================================================== *@
+@code {
+    // 存储从 Home 页接收的原始数据和计算结果
+    private List<CalculatedSample> calculatedSamples = new List<CalculatedSample>();
+    
+    // 一个本地记录，用于将所有数据配对
+    // (SampleData 是您在 PlottingStateService.cs 中定义的)
+    private record CalculatedSample(
+        SampleData Data, // 包含 (ROI, R, G, B, H, S, V, ActualConcentration)
+        float X_Value, // X = R/G
+        float PredictedConcentration // Y'
+    );
+
+    /// <summary>
+    /// 页面加载时，获取原始数据并立即计算浓度
+    /// </summary>
+    protected override void OnInitialized()
     {
-        // 导航到绘图页
+        var rawSamples = PlotState.CurrentSamples; // (这是 List<SampleData>)
+        if (rawSamples == null || !rawSamples.Any())
+        {
+            return; // 没有数据
+        }
+
+        calculatedSamples.Clear();
+
+        // 遍历所有接收到的样本
+        foreach (var sample in rawSamples)
+        {
+            // --- 步骤 1: 计算特征 X (R/G) ---
+            float x_value = (sample.G == 0) ? 0 : ((float)sample.R / sample.G);
+            
+            // --- 步骤 2: 调用您的 ML 模型计算“预测值” ---
+            float predicted_concentration = CalculateConcentration(x_value);
+            
+            // 添加到列表中以供显示
+            calculatedSamples.Add(new CalculatedSample(sample, x_value, predicted_concentration));
+        }
+    }
+
+    /// <summary>
+    /// !!! 关键：这是您固定的机器学习模型方程 !!!
+    /// </summary>
+    private float CalculateConcentration(float x_value)
+    {
+        // =================================================================
+        // === !!! 使用您提供的固定方程 !!! ===
+        // =================================================================
+        
+        float slope = -2.127552f;
+        float intercept = 2.203385f;
+        
+        float concentration = (slope * x_value) + intercept;
+        
+        // =================================================================
+        
+        return Math.Max(0, concentration); // 确保浓度不为负
+    }
+
+    /// <summary>
+    /// 步骤 3: 准备数据并导航到绘图页
+    /// </summary>
+    private void PrepareAndGoToPlot()
+    {
+        if (calculatedSamples == null || !calculatedSamples.Any()) return;
+
+        // --- !!! 关键：散点图使用“真实浓度” (ActualConcentration) !!! ---
+        var dataPoints = calculatedSamples
+            .Select(s => new DataPoint(
+                s.X_Value,                 // X = R/G
+                s.Data.ActualConcentration // Y = 真实浓度
+            ))
+            .ToList();
+
+        // --- 2. 将数据和 *固定* 方程参数存入共享服务 ---
+        PlotState.ScatterPoints = dataPoints;
+        PlotState.Slope = -2.127552f;
+        PlotState.Intercept = 2.203385f;
+        PlotState.RSquared = double.NaN; // R² 在此无意义
+        PlotState.MethodName = "Fixed Model: X = R/G";
+        PlotState.Equation = "Y = -2.127552 * X + 2.203385";
+
+        // --- 3. 导航到绘图页 ---
         NavManager.NavigateTo("/plot");
     }
 
-    // --- 辅助方法和类型 ---
-    private (float slope, float intercept, double rSquared) SimpleLinearRegression(List<DataPoint> points)
+    /// <summary>
+    /// 导航回主页
+    /// </summary>
+    private void GoHome()
     {
-        int n = points.Count;
-        if (n < 2) return (0, 0, 0);
-
-        float sumX = points.Sum(p => p.X);
-        float sumY = points.Sum(p => p.Y);
-        float sumXY = points.Sum(p => p.X * p.Y);
-        float sumX2 = points.Sum(p => p.X * p.X);
-
-        float slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
-        float intercept = (sumY - slope * sumX) / n;
-
-        float meanY = sumY / n;
-        double ssr = points.Sum(p => Math.Pow(p.Y - (slope * p.X + intercept), 2));
-        double sst = points.Sum(p => Math.Pow(p.Y - meanY, 2));
-
-        double rSquared = 1 - (ssr / sst);
-        return (slope, intercept, rSquared);
-    }
-    
-    public record SamplePoint(int R, int G, int B, float Concentration);
-    public record FitResult(string Equation, double RSquared);
-
-    // 和之前一样的虚拟数据生成器
-    private static List<SamplePoint> GenerateRealisticData(int count)
-    {
-        var data = new List<SamplePoint>();
-        var random = new Random();
-        for (int i = 0; i < count; i++)
-        {
-            int r = random.Next(50, 250);
-            int g = random.Next(50, 250);
-            int b = random.Next(50, 250);
-            float perfectY = 0.074f * ((float)g + r) / b + 1.0673f;
-            float noise = ((float)random.NextDouble() - 0.5f) * 0.2f;
-            data.Add(new SamplePoint(r, g, b, Math.Max(0, perfectY + noise)));
-        }
-        return data;
+        NavManager.NavigateTo("/");
     }
 }
